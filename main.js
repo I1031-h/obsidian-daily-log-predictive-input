@@ -375,6 +375,7 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       button.setAttribute("aria-label", `${candidate.text}を入力`);
       let pointerStart = null;
       let pointerMoved = false;
+      let tapFallbackTimer = null;
       button.addEventListener("pointerdown", (event) => {
         event.stopPropagation();
         pointerStart = { x: event.clientX, y: event.clientY, time: Date.now() };
@@ -402,7 +403,12 @@ class DailyLogPredictiveInputPlugin extends Plugin {
           pointerStart && !pointerMoved && Date.now() - pointerStart.time < 1000;
         pointerStart = null;
         this.predictionPointerActive = false;
-        if (shouldApply) this.applyCandidate(candidate.text);
+        if (shouldApply) {
+          tapFallbackTimer = setTimeout(() => {
+            tapFallbackTimer = null;
+            this.applyCandidate(candidate.text);
+          }, 250);
+        }
       });
       button.addEventListener("pointercancel", () => {
         pointerStart = null;
@@ -412,7 +418,11 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       button.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        this.applyCandidate(candidate.text);
+        if (tapFallbackTimer) {
+          clearTimeout(tapFallbackTimer);
+          tapFallbackTimer = null;
+          this.applyCandidate(candidate.text);
+        }
       });
       this.bar.appendChild(button);
     }
@@ -474,9 +484,14 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       { line, ch: startCh },
       { line, ch: endCh }
     );
-    editor.setCursor({ line, ch: startCh + text.length });
     editor.focus();
+    editor.setCursor({ line, ch: startCh + text.length });
     this.hideSuggestions();
+    requestAnimationFrame(() => {
+      if (editor.getLine(line) === expectedLine) {
+        editor.setCursor({ line, ch: startCh + text.length });
+      }
+    });
   }
 
   async saveSettings() {

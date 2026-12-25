@@ -3,7 +3,3 @@
   line-height: 1.5;
   padding: 6px 10px;
 }
-
-.suggestion-container.daily-log-prediction-container {
-  transform: translateY(calc(-100% - 2em));
-}

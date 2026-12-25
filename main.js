@@ -150,6 +150,8 @@ class DailyLogEditorSuggest extends EditorSuggest {
   renderSuggestion(candidate, element) {
     element.addClass("daily-log-prediction-suggestion");
     element.setText(candidate.text);
+    const container = element.closest(".suggestion-container");
+    if (container) container.addClass("daily-log-prediction-container");
   }
 
   selectSuggestion(candidate) {

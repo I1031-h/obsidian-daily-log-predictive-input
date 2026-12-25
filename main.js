@@ -163,19 +163,23 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       ) {
         return;
       }
+      this.suppressCurrentSuggestions();
       this.hideSuggestions();
     };
     document.addEventListener("focusout", this.handleFocusOut);
-    this.lastViewportHeight = window.visualViewport
+    this.minViewportHeight = window.visualViewport
       ? window.visualViewport.height
       : window.innerHeight;
     this.handleViewportResize = () => {
       const height = window.visualViewport
         ? window.visualViewport.height
         : window.innerHeight;
-      const keyboardClosing = height - this.lastViewportHeight > 60;
-      this.lastViewportHeight = height;
+      if (height < this.minViewportHeight) {
+        this.minViewportHeight = height;
+      }
+      const keyboardClosing = height - this.minViewportHeight > 60;
       if (keyboardClosing) {
+        this.minViewportHeight = height;
         this.suppressCurrentSuggestions();
         this.hideSuggestions();
       }
@@ -245,7 +249,7 @@ class DailyLogPredictiveInputPlugin extends Plugin {
   }
 
   updateSuggestions() {
-    if (!this.bar) return;
+    if (!this.bar || this.predictionPointerActive) return;
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view || !view.editor) return this.hideSuggestions();
     if (view.getMode && view.getMode() !== "source") {
@@ -275,7 +279,6 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       const sameContext =
         suppressed.path === (view.file ? view.file.path : "") &&
         suppressed.line === cursor.line &&
-        suppressed.ch === cursor.ch &&
         suppressed.text === line;
       if (sameContext) return this.hideSuggestions();
       this.suppressedSuggestion = null;
@@ -296,6 +299,11 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       endCh: cursor.ch,
     };
 
+    const signature = `${partial}\u0000${ranked.map((c) => c.text).join("\u0000")}`;
+    if (signature === this.renderedSignature && this.bar.style.display === "flex") {
+      return;
+    }
+    this.renderedSignature = signature;
     this.bar.replaceChildren();
     for (const candidate of ranked) {
       const button = document.createElement("button");
@@ -310,12 +318,17 @@ class DailyLogPredictiveInputPlugin extends Plugin {
         pointerStart = { x: event.clientX, y: event.clientY, time: Date.now() };
         pointerMoved = false;
         this.predictionPointerActive = true;
+        if (button.setPointerCapture) {
+          try {
+            button.setPointerCapture(event.pointerId);
+          } catch (_) {}
+        }
       });
       button.addEventListener("pointermove", (event) => {
         if (!pointerStart) return;
         if (
-          Math.abs(event.clientX - pointerStart.x) > 8 ||
-          Math.abs(event.clientY - pointerStart.y) > 8
+          Math.abs(event.clientX - pointerStart.x) > 12 ||
+          Math.abs(event.clientY - pointerStart.y) > 12
         ) {
           pointerMoved = true;
         }
@@ -324,7 +337,7 @@ class DailyLogPredictiveInputPlugin extends Plugin {
         event.preventDefault();
         event.stopPropagation();
         const shouldApply =
-          pointerStart && !pointerMoved && Date.now() - pointerStart.time < 700;
+          pointerStart && !pointerMoved && Date.now() - pointerStart.time < 1000;
         pointerStart = null;
         this.predictionPointerActive = false;
         if (shouldApply) this.applyCandidate(candidate.text);
@@ -333,6 +346,11 @@ class DailyLogPredictiveInputPlugin extends Plugin {
         pointerStart = null;
         pointerMoved = false;
         this.predictionPointerActive = false;
+      });
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.applyCandidate(candidate.text);
       });
       this.bar.appendChild(button);
     }
@@ -352,6 +370,7 @@ class DailyLogPredictiveInputPlugin extends Plugin {
   }
 
   hideSuggestions() {
+    this.renderedSignature = null;
     if (this.bar) this.bar.style.display = "none";
   }
 
@@ -361,6 +380,20 @@ class DailyLogPredictiveInputPlugin extends Plugin {
 
     const editor = view.editor;
     const { line, startCh, endCh } = this.currentMatch;
+    const currentLine = editor.getLine(line);
+    if (currentLine.slice(startCh, endCh) === text) {
+      this.suppressCurrentSuggestions();
+      this.hideSuggestions();
+      return;
+    }
+    const expectedLine =
+      currentLine.slice(0, startCh) + text + currentLine.slice(endCh);
+    this.suppressedSuggestion = {
+      path: view.file ? view.file.path : "",
+      line,
+      text: expectedLine,
+    };
+    this.hideSuggestions();
     editor.replaceRange(
       text,
       { line, ch: startCh },
@@ -368,7 +401,6 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     );
     editor.setCursor({ line, ch: startCh + text.length });
     editor.focus();
-    this.suppressCurrentSuggestions();
     this.hideSuggestions();
   }
 

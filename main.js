@@ -300,8 +300,11 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       button.type = "button";
       button.textContent = candidate.text;
       button.setAttribute("aria-label", `${candidate.text}を入力`);
-      button.addEventListener("pointerdown", (event) => event.preventDefault());
-      button.addEventListener("click", () => this.applyCandidate(candidate.text));
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.applyCandidate(candidate.text);
+      });
       this.bar.appendChild(button);
     }
     this.bar.style.display = "flex";
@@ -320,7 +323,6 @@ class DailyLogPredictiveInputPlugin extends Plugin {
   }
 
   hideSuggestions() {
-    this.currentMatch = null;
     if (this.bar) this.bar.style.display = "none";
   }
 

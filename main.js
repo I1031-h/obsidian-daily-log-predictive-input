@@ -239,6 +239,7 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     if (!match) return this.hideSuggestions();
 
     const partial = match[2];
+    if (!partial.trim()) return this.hideSuggestions();
     if (partial.length > 40) return this.hideSuggestions();
 
     const ranked = rankCandidates(

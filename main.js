@@ -157,7 +157,10 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     this.handleSelectionChange = () => this.updateSuggestions();
     document.addEventListener("selectionchange", this.handleSelectionChange);
     this.handleFocusOut = (event) => {
-      if (event.relatedTarget && this.bar && this.bar.contains(event.relatedTarget)) {
+      if (
+        this.predictionPointerActive ||
+        (event.relatedTarget && this.bar && this.bar.contains(event.relatedTarget))
+      ) {
         return;
       }
       this.hideSuggestions();
@@ -300,10 +303,36 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       button.type = "button";
       button.textContent = candidate.text;
       button.setAttribute("aria-label", `${candidate.text}を入力`);
+      let pointerStart = null;
+      let pointerMoved = false;
       button.addEventListener("pointerdown", (event) => {
+        event.stopPropagation();
+        pointerStart = { x: event.clientX, y: event.clientY, time: Date.now() };
+        pointerMoved = false;
+        this.predictionPointerActive = true;
+      });
+      button.addEventListener("pointermove", (event) => {
+        if (!pointerStart) return;
+        if (
+          Math.abs(event.clientX - pointerStart.x) > 8 ||
+          Math.abs(event.clientY - pointerStart.y) > 8
+        ) {
+          pointerMoved = true;
+        }
+      });
+      button.addEventListener("pointerup", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        this.applyCandidate(candidate.text);
+        const shouldApply =
+          pointerStart && !pointerMoved && Date.now() - pointerStart.time < 700;
+        pointerStart = null;
+        this.predictionPointerActive = false;
+        if (shouldApply) this.applyCandidate(candidate.text);
+      });
+      button.addEventListener("pointercancel", () => {
+        pointerStart = null;
+        pointerMoved = false;
+        this.predictionPointerActive = false;
       });
       this.bar.appendChild(button);
     }

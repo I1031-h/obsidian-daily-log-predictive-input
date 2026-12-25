@@ -9,6 +9,7 @@
   overflow-x: auto;
   padding: 4px 2px;
   scrollbar-width: none;
+  touch-action: pan-x;
 }
 
 .daily-log-prediction-bar::-webkit-scrollbar {
@@ -32,7 +33,7 @@ button.daily-log-prediction-chip {
   font-size: 13px;
   font-weight: 600;
   text-overflow: ellipsis;
-  touch-action: manipulation;
+  touch-action: pan-x;
   white-space: nowrap;
 }
 

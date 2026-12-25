@@ -485,7 +485,10 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     const editor = view.editor;
     const { line, startCh, endCh } = this.currentMatch;
     const currentLine = editor.getLine(line);
-    if (currentLine.slice(startCh, endCh) === text) {
+    if (
+      currentLine.slice(startCh, endCh) === text ||
+      currentLine.slice(startCh, startCh + text.length) === text
+    ) {
       this.suppressCurrentSuggestions();
       this.hideSuggestions();
       return;

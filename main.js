@@ -156,10 +156,31 @@ class DailyLogPredictiveInputPlugin extends Plugin {
 
     this.handleSelectionChange = () => this.updateSuggestions();
     document.addEventListener("selectionchange", this.handleSelectionChange);
-    this.handleFocusOut = () => {
-      setTimeout(() => this.updateSuggestions(), 80);
+    this.handleFocusOut = (event) => {
+      if (event.relatedTarget && this.bar && this.bar.contains(event.relatedTarget)) {
+        return;
+      }
+      this.hideSuggestions();
     };
     document.addEventListener("focusout", this.handleFocusOut);
+    this.lastViewportHeight = window.visualViewport
+      ? window.visualViewport.height
+      : window.innerHeight;
+    this.handleViewportResize = () => {
+      const height = window.visualViewport
+        ? window.visualViewport.height
+        : window.innerHeight;
+      const keyboardClosing = height - this.lastViewportHeight > 60;
+      this.lastViewportHeight = height;
+      if (keyboardClosing) {
+        this.suppressCurrentSuggestions();
+        this.hideSuggestions();
+      }
+    };
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", this.handleViewportResize);
+    }
+    window.addEventListener("resize", this.handleViewportResize);
 
     this.app.workspace.onLayoutReady(async () => {
       await this.rebuildIndex();
@@ -171,6 +192,12 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     if (this.reindexTimer) clearTimeout(this.reindexTimer);
     document.removeEventListener("selectionchange", this.handleSelectionChange);
     document.removeEventListener("focusout", this.handleFocusOut);
+    if (window.visualViewport && this.handleViewportResize) {
+      window.visualViewport.removeEventListener("resize", this.handleViewportResize);
+    }
+    if (this.handleViewportResize) {
+      window.removeEventListener("resize", this.handleViewportResize);
+    }
     if (this.bar) this.bar.remove();
   }
 
@@ -240,6 +267,16 @@ class DailyLogPredictiveInputPlugin extends Plugin {
 
     const partial = match[2];
     if (!partial.trim()) return this.hideSuggestions();
+    if (this.suppressedSuggestion) {
+      const suppressed = this.suppressedSuggestion;
+      const sameContext =
+        suppressed.path === (view.file ? view.file.path : "") &&
+        suppressed.line === cursor.line &&
+        suppressed.ch === cursor.ch &&
+        suppressed.text === line;
+      if (sameContext) return this.hideSuggestions();
+      this.suppressedSuggestion = null;
+    }
     if (partial.length > 40) return this.hideSuggestions();
 
     const ranked = rankCandidates(
@@ -270,6 +307,18 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     this.bar.style.display = "flex";
   }
 
+  suppressCurrentSuggestions() {
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view || !view.editor) return;
+    const cursor = view.editor.getCursor();
+    this.suppressedSuggestion = {
+      path: view.file ? view.file.path : "",
+      line: cursor.line,
+      ch: cursor.ch,
+      text: view.editor.getLine(cursor.line),
+    };
+  }
+
   hideSuggestions() {
     this.currentMatch = null;
     if (this.bar) this.bar.style.display = "none";
@@ -288,6 +337,7 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     );
     editor.setCursor({ line, ch: startCh + text.length });
     editor.focus();
+    this.suppressCurrentSuggestions();
     this.hideSuggestions();
   }
 

@@ -54,11 +54,15 @@ function buildCandidates(entries, now = Date.now()) {
     const recency = Math.max(0, 30 - ageDays) / 30;
     const baseScore = Math.log2(group.count + 1) * 10 + recency * 8;
 
+    const isCounterPattern =
+      /\{n\}(回目|回|日目|週目|か月目|ヶ月目|カ月目|年目|セット目|本目|個目)/.test(
+        group.template
+      );
     if (
       group.numberCount === 1 &&
       group.count >= 2 &&
       group.maxNumber !== null &&
-      group.template.includes("{n}")
+      isCounterPattern
     ) {
       candidates.push({
         text: group.template.replace("{n}", String(group.maxNumber + 1)),
@@ -143,6 +147,9 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", () => this.updateSuggestions())
     );
+    this.registerEvent(
+      this.app.workspace.on("layout-change", () => this.updateSuggestions())
+    );
     this.registerEvent(this.app.vault.on("modify", (file) => this.scheduleReindex(file)));
     this.registerEvent(this.app.vault.on("create", (file) => this.scheduleReindex(file)));
     this.registerEvent(this.app.vault.on("delete", (file) => this.scheduleReindex(file)));
@@ -211,8 +218,20 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     if (!this.bar) return;
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view || !view.editor) return this.hideSuggestions();
+    if (view.getMode && view.getMode() !== "source") {
+      return this.hideSuggestions();
+    }
 
     const editor = view.editor;
+    const activeElement = document.activeElement;
+    const editorFocused =
+      (editor.hasFocus && editor.hasFocus()) ||
+      (activeElement &&
+        activeElement.closest &&
+        activeElement.closest(
+          ".cm-editor, .markdown-source-view, [contenteditable='true']"
+        ));
+    if (!editorFocused) return this.hideSuggestions();
     const cursor = editor.getCursor();
     const line = editor.getLine(cursor.line);
     const beforeCursor = line.slice(0, cursor.ch);

@@ -196,13 +196,20 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     };
     document.addEventListener("focusin", this.handleFocusIn);
     if (this.bar) {
-      this.bar.addEventListener("pointerdown", () => {
+      const markBarInteraction = () => {
         this.predictionPointerActive = true;
-      });
+        this.barInteractionUntil = Date.now() + 1000;
+      };
+      this.bar.addEventListener("pointerdown", markBarInteraction);
+      this.bar.addEventListener("pointermove", markBarInteraction);
+      this.bar.addEventListener("scroll", () => {
+        this.barInteractionUntil = Date.now() + 1000;
+      }, { passive: true });
     }
     this.handleFocusOut = (event) => {
       if (
         this.predictionPointerActive ||
+        Date.now() < (this.barInteractionUntil || 0) ||
         (event.relatedTarget && this.bar && this.bar.contains(event.relatedTarget))
       ) {
         return;
@@ -311,7 +318,14 @@ class DailyLogPredictiveInputPlugin extends Plugin {
   }
 
   updateSuggestions() {
-    if (!this.bar || this.predictionPointerActive) return;
+    if (
+      !this.bar ||
+      this.predictionPointerActive ||
+      (Date.now() < (this.barInteractionUntil || 0) &&
+        this.bar.style.display === "flex")
+    ) {
+      return;
+    }
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view || !view.editor) return this.hideSuggestions();
     if (view.getMode && view.getMode() !== "source") {
@@ -403,33 +417,23 @@ class DailyLogPredictiveInputPlugin extends Plugin {
           pointerStart && !pointerMoved && Date.now() - pointerStart.time < 1000;
         pointerStart = null;
         this.predictionPointerActive = false;
-        if (shouldApply) {
-          tapFallbackTimer = setTimeout(() => {
-            tapFallbackTimer = null;
-            this.applyCandidate(candidate.text);
-          }, 250);
-        }
+        if (shouldApply) this.applyCandidate(candidate.text);
       });
       button.addEventListener("pointercancel", () => {
         const shouldApply =
           pointerStart && !pointerMoved && Date.now() - pointerStart.time < 1000;
         pointerStart = null;
         this.predictionPointerActive = false;
-        if (shouldApply && !tapFallbackTimer) {
-          tapFallbackTimer = setTimeout(() => {
-            tapFallbackTimer = null;
-            this.applyCandidate(candidate.text);
-          }, 250);
+        if (shouldApply) {
+          this.applyCandidate(candidate.text);
+        } else if (pointerMoved) {
+          this.barInteractionUntil = Date.now() + 1000;
         }
       });
       button.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (tapFallbackTimer) {
-          clearTimeout(tapFallbackTimer);
-          tapFallbackTimer = null;
-          this.applyCandidate(candidate.text);
-        } else if (!pointerMoved) {
+        if (!pointerMoved) {
           this.applyCandidate(candidate.text);
         }
       });
@@ -464,7 +468,14 @@ class DailyLogPredictiveInputPlugin extends Plugin {
 
   hideSuggestions() {
     this.renderedSignature = null;
-    if (this.bar) this.bar.style.display = "none";
+    if (!this.bar) return;
+    if (Date.now() < (this.absorbingUntil || 0)) {
+      this.bar.style.display = "flex";
+      this.bar.style.opacity = "0";
+      return;
+    }
+    this.bar.style.opacity = "";
+    this.bar.style.display = "none";
   }
 
   applyCandidate(text) {
@@ -487,7 +498,9 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       text: expectedLine,
       reason: "applied",
     };
+    this.absorbingUntil = Date.now() + 350;
     this.hideSuggestions();
+    setTimeout(() => this.hideSuggestions(), 360);
     editor.replaceRange(
       text,
       { line, ch: startCh },

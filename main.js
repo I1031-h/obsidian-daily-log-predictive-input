@@ -253,6 +253,35 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       window.visualViewport.addEventListener("resize", this.handleViewportResize);
     }
     window.addEventListener("resize", this.handleViewportResize);
+    this.handleKeyboardHide = () => {
+      this.keyboardClosed = true;
+      this.suppressCurrentSuggestions();
+      this.hideSuggestions();
+    };
+    this.handleKeyboardShow = () => {
+      this.keyboardClosed = false;
+      if (
+        this.suppressedSuggestion &&
+        this.suppressedSuggestion.reason === "keyboard"
+      ) {
+        this.suppressedSuggestion = null;
+      }
+      setTimeout(() => this.updateSuggestions(), 0);
+    };
+    window.addEventListener("keyboardWillHide", this.handleKeyboardHide);
+    window.addEventListener("keyboardDidHide", this.handleKeyboardHide);
+    window.addEventListener("keyboardWillShow", this.handleKeyboardShow);
+    window.addEventListener("keyboardDidShow", this.handleKeyboardShow);
+    const capacitorKeyboard =
+      window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Keyboard;
+    if (capacitorKeyboard && capacitorKeyboard.addListener) {
+      this.capacitorKeyboardHandles = [
+        capacitorKeyboard.addListener("keyboardWillHide", this.handleKeyboardHide),
+        capacitorKeyboard.addListener("keyboardDidHide", this.handleKeyboardHide),
+        capacitorKeyboard.addListener("keyboardWillShow", this.handleKeyboardShow),
+        capacitorKeyboard.addListener("keyboardDidShow", this.handleKeyboardShow),
+      ];
+    }
 
     this.app.workspace.onLayoutReady(async () => {
       await this.rebuildIndex();
@@ -273,6 +302,19 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     }
     if (this.handleViewportResize) {
       window.removeEventListener("resize", this.handleViewportResize);
+    }
+    if (this.handleKeyboardHide) {
+      window.removeEventListener("keyboardWillHide", this.handleKeyboardHide);
+      window.removeEventListener("keyboardDidHide", this.handleKeyboardHide);
+    }
+    if (this.handleKeyboardShow) {
+      window.removeEventListener("keyboardWillShow", this.handleKeyboardShow);
+      window.removeEventListener("keyboardDidShow", this.handleKeyboardShow);
+    }
+    if (this.capacitorKeyboardHandles) {
+      for (const handle of this.capacitorKeyboardHandles) {
+        if (handle && handle.remove) handle.remove();
+      }
     }
     if (this.bar) this.bar.remove();
   }
@@ -420,15 +462,10 @@ class DailyLogPredictiveInputPlugin extends Plugin {
         if (shouldApply) this.applyCandidate(candidate.text);
       });
       button.addEventListener("pointercancel", () => {
-        const shouldApply =
-          pointerStart && !pointerMoved && Date.now() - pointerStart.time < 1000;
         pointerStart = null;
+        pointerMoved = true;
         this.predictionPointerActive = false;
-        if (shouldApply) {
-          this.applyCandidate(candidate.text);
-        } else if (pointerMoved) {
-          this.barInteractionUntil = Date.now() + 1000;
-        }
+        this.barInteractionUntil = Date.now() + 1000;
       });
       button.addEventListener("click", (event) => {
         event.preventDefault();

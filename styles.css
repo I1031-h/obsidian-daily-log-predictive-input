@@ -1,0 +1,43 @@
+.daily-log-prediction-bar {
+  position: fixed;
+  left: 12px;
+  right: 76px;
+  top: calc(32% + 96px);
+  z-index: 9998;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 2px;
+  scrollbar-width: none;
+}
+
+.daily-log-prediction-bar::-webkit-scrollbar {
+  display: none;
+}
+
+button.daily-log-prediction-chip {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  flex: 0 0 auto;
+  max-width: 72vw;
+  height: 40px;
+  padding: 0 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 999px !important;
+  background: #050505 !important;
+  background-color: #050505 !important;
+  color: rgba(225, 225, 225, 0.82) !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28) !important;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+button.daily-log-prediction-chip:active {
+  transform: scale(0.96);
+  background: #111111 !important;
+  background-color: #111111 !important;
+}

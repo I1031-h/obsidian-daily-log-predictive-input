@@ -1,0 +1,336 @@
+const { Plugin, MarkdownView, Notice, PluginSettingTab, Setting } = require("obsidian");
+
+const DEFAULT_SETTINGS = {
+  dailyFolder: "デイリーノート",
+  excludedFolder: "R18",
+  maxCandidates: 5,
+};
+
+function normalizeTemplate(text) {
+  return text.replace(/\d+/g, "{n}");
+}
+
+function extractLogText(line) {
+  const match = line.match(/^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s+(.+?)\s*$/);
+  if (!match) return null;
+  const text = match[1].trim();
+  if (text.length < 2 || text.length > 40) return null;
+  if (/https?:\/\//.test(text)) return null;
+  return text;
+}
+
+function buildCandidates(entries, now = Date.now()) {
+  const groups = new Map();
+
+  for (const entry of entries) {
+    const template = normalizeTemplate(entry.text);
+    const numbers = (entry.text.match(/\d+/g) || []).map(Number);
+    let group = groups.get(template);
+    if (!group) {
+      group = {
+        template,
+        count: 0,
+        latestTime: 0,
+        latestText: entry.text,
+        maxNumber: null,
+        numberCount: numbers.length,
+      };
+      groups.set(template, group);
+    }
+    group.count += 1;
+    if (entry.time >= group.latestTime) {
+      group.latestTime = entry.time;
+      group.latestText = entry.text;
+    }
+    if (numbers.length === 1) {
+      group.maxNumber =
+        group.maxNumber === null ? numbers[0] : Math.max(group.maxNumber, numbers[0]);
+    }
+  }
+
+  const candidates = [];
+  for (const group of groups.values()) {
+    const ageDays = Math.max(0, (now - group.latestTime) / 86400000);
+    const recency = Math.max(0, 30 - ageDays) / 30;
+    const baseScore = Math.log2(group.count + 1) * 10 + recency * 8;
+
+    if (
+      group.numberCount === 1 &&
+      group.count >= 2 &&
+      group.maxNumber !== null &&
+      group.template.includes("{n}")
+    ) {
+      candidates.push({
+        text: group.template.replace("{n}", String(group.maxNumber + 1)),
+        score: baseScore + 6,
+        count: group.count,
+        predictedNumber: true,
+      });
+    }
+
+    candidates.push({
+      text: group.latestText,
+      score: baseScore,
+      count: group.count,
+      predictedNumber: false,
+    });
+  }
+
+  const byText = new Map();
+  for (const candidate of candidates) {
+    const existing = byText.get(candidate.text);
+    if (!existing || candidate.score > existing.score) {
+      byText.set(candidate.text, candidate);
+    }
+  }
+  return [...byText.values()].sort((a, b) => b.score - a.score);
+}
+
+function rankCandidates(candidates, partial, maxCandidates) {
+  const query = partial.trim();
+  if (!query) return candidates.slice(0, maxCandidates);
+
+  return candidates
+    .map((candidate) => {
+      let matchScore = null;
+      if (candidate.text.startsWith(query)) matchScore = 100;
+      else if (candidate.text.includes(query)) matchScore = 40;
+      else {
+        const category = candidate.text.split(/[:：/]/)[0];
+        if (category.startsWith(query) || query.startsWith(category)) {
+          matchScore = 70;
+        }
+      }
+      return matchScore === null
+        ? null
+        : { ...candidate, score: candidate.score + matchScore };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxCandidates);
+}
+
+class DailyLogPredictiveInputPlugin extends Plugin {
+  async onload() {
+    this.settings = { ...DEFAULT_SETTINGS, ...(await this.loadData()) };
+    this.candidates = [];
+    this.currentMatch = null;
+    this.reindexTimer = null;
+
+    document
+      .querySelectorAll(".daily-log-prediction-bar")
+      .forEach((element) => element.remove());
+
+    this.bar = document.createElement("div");
+    this.bar.className = "daily-log-prediction-bar";
+    this.bar.style.display = "none";
+    document.body.appendChild(this.bar);
+
+    this.addCommand({
+      id: "rebuild-daily-log-prediction-index",
+      name: "予測候補を再構築",
+      callback: async () => {
+        await this.rebuildIndex();
+        new Notice(`予測候補を${this.candidates.length}件読み込みました`);
+      },
+    });
+
+    this.addSettingTab(new DailyLogPredictiveSettingTab(this.app, this));
+
+    this.registerEvent(
+      this.app.workspace.on("editor-change", () => this.updateSuggestions())
+    );
+    this.registerEvent(
+      this.app.workspace.on("active-leaf-change", () => this.updateSuggestions())
+    );
+    this.registerEvent(this.app.vault.on("modify", (file) => this.scheduleReindex(file)));
+    this.registerEvent(this.app.vault.on("create", (file) => this.scheduleReindex(file)));
+    this.registerEvent(this.app.vault.on("delete", (file) => this.scheduleReindex(file)));
+
+    this.handleSelectionChange = () => this.updateSuggestions();
+    document.addEventListener("selectionchange", this.handleSelectionChange);
+    this.handleFocusOut = () => {
+      setTimeout(() => this.updateSuggestions(), 80);
+    };
+    document.addEventListener("focusout", this.handleFocusOut);
+
+    this.app.workspace.onLayoutReady(async () => {
+      await this.rebuildIndex();
+      this.updateSuggestions();
+    });
+  }
+
+  onunload() {
+    if (this.reindexTimer) clearTimeout(this.reindexTimer);
+    document.removeEventListener("selectionchange", this.handleSelectionChange);
+    document.removeEventListener("focusout", this.handleFocusOut);
+    if (this.bar) this.bar.remove();
+  }
+
+  isDailyFile(file) {
+    if (!file || file.extension !== "md") return false;
+    const folder = this.settings.dailyFolder.replace(/^\/+|\/+$/g, "");
+    const excluded = this.settings.excludedFolder.replace(/^\/+|\/+$/g, "");
+    if (excluded && (file.path === excluded || file.path.startsWith(`${excluded}/`))) {
+      return false;
+    }
+    return !folder || file.path.startsWith(`${folder}/`);
+  }
+
+  scheduleReindex(file) {
+    if (!this.isDailyFile(file)) return;
+    if (this.reindexTimer) clearTimeout(this.reindexTimer);
+    this.reindexTimer = setTimeout(() => this.rebuildIndex(), 800);
+  }
+
+  async rebuildIndex() {
+    const files = this.app.vault
+      .getMarkdownFiles()
+      .filter((file) => this.isDailyFile(file));
+    const entries = [];
+
+    for (const file of files) {
+      let content;
+      try {
+        content = await this.app.vault.cachedRead(file);
+      } catch (_) {
+        continue;
+      }
+      const time = file.stat && file.stat.mtime ? file.stat.mtime : 0;
+      for (const line of content.split(/\r?\n/)) {
+        const text = extractLogText(line);
+        if (text) entries.push({ text, time });
+      }
+    }
+
+    this.candidates = buildCandidates(entries);
+    this.updateSuggestions();
+  }
+
+  updateSuggestions() {
+    if (!this.bar) return;
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view || !view.editor) return this.hideSuggestions();
+
+    const editor = view.editor;
+    const cursor = editor.getCursor();
+    const line = editor.getLine(cursor.line);
+    const beforeCursor = line.slice(0, cursor.ch);
+    const match = beforeCursor.match(/^(\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s+)(.*)$/);
+    if (!match) return this.hideSuggestions();
+
+    const partial = match[2];
+    if (partial.length > 40) return this.hideSuggestions();
+
+    const ranked = rankCandidates(
+      this.candidates,
+      partial,
+      this.settings.maxCandidates
+    ).filter((candidate) => candidate.text !== partial.trim());
+
+    if (ranked.length === 0) return this.hideSuggestions();
+
+    this.currentMatch = {
+      line: cursor.line,
+      startCh: match[1].length,
+      endCh: cursor.ch,
+    };
+
+    this.bar.replaceChildren();
+    for (const candidate of ranked) {
+      const button = document.createElement("button");
+      button.className = "daily-log-prediction-chip";
+      button.type = "button";
+      button.textContent = candidate.text;
+      button.setAttribute("aria-label", `${candidate.text}を入力`);
+      button.addEventListener("pointerdown", (event) => event.preventDefault());
+      button.addEventListener("click", () => this.applyCandidate(candidate.text));
+      this.bar.appendChild(button);
+    }
+    this.bar.style.display = "flex";
+  }
+
+  hideSuggestions() {
+    this.currentMatch = null;
+    if (this.bar) this.bar.style.display = "none";
+  }
+
+  applyCandidate(text) {
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view || !view.editor || !this.currentMatch) return;
+
+    const editor = view.editor;
+    const { line, startCh, endCh } = this.currentMatch;
+    editor.replaceRange(
+      text,
+      { line, ch: startCh },
+      { line, ch: endCh }
+    );
+    editor.setCursor({ line, ch: startCh + text.length });
+    editor.focus();
+    this.hideSuggestions();
+  }
+
+  async saveSettings() {
+    await this.saveData(this.settings);
+    await this.rebuildIndex();
+  }
+}
+
+class DailyLogPredictiveSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const { containerEl } = this;
+    containerEl.empty();
+
+    new Setting(containerEl)
+      .setName("デイリーノートのフォルダ")
+      .setDesc("予測候補を読み込むフォルダ")
+      .addText((text) =>
+        text
+          .setValue(this.plugin.settings.dailyFolder)
+          .onChange(async (value) => {
+            this.plugin.settings.dailyFolder = value.trim();
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("除外フォルダ")
+      .setDesc("学習対象から除外するフォルダ")
+      .addText((text) =>
+        text
+          .setValue(this.plugin.settings.excludedFolder)
+          .onChange(async (value) => {
+            this.plugin.settings.excludedFolder = value.trim();
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("候補の最大表示数")
+      .addSlider((slider) =>
+        slider
+          .setLimits(1, 8, 1)
+          .setValue(this.plugin.settings.maxCandidates)
+          .setDynamicTooltip()
+          .onChange(async (value) => {
+            this.plugin.settings.maxCandidates = value;
+            await this.plugin.saveData(this.plugin.settings);
+            this.plugin.updateSuggestions();
+          })
+      );
+  }
+}
+
+DailyLogPredictiveInputPlugin._test = {
+  extractLogText,
+  buildCandidates,
+  rankCandidates,
+};
+
+module.exports = DailyLogPredictiveInputPlugin;

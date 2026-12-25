@@ -156,6 +156,50 @@ class DailyLogPredictiveInputPlugin extends Plugin {
 
     this.handleSelectionChange = () => this.updateSuggestions();
     document.addEventListener("selectionchange", this.handleSelectionChange);
+    this.handleDocumentPointerEnd = () => {
+      if (this.predictionPointerActive) {
+        this.predictionPointerActive = false;
+        setTimeout(() => this.updateSuggestions(), 0);
+      }
+    };
+    document.addEventListener("pointerup", this.handleDocumentPointerEnd);
+    document.addEventListener("pointercancel", this.handleDocumentPointerEnd);
+    this.handleEditorPointerDown = (event) => {
+      if (
+        event.target.closest &&
+        event.target.closest(".cm-editor, .markdown-source-view") &&
+        !(this.bar && this.bar.contains(event.target))
+      ) {
+        if (
+          this.suppressedSuggestion &&
+          this.suppressedSuggestion.reason === "keyboard"
+        ) {
+          this.suppressedSuggestion = null;
+        }
+        setTimeout(() => this.updateSuggestions(), 50);
+      }
+    };
+    document.addEventListener("pointerdown", this.handleEditorPointerDown, true);
+    this.handleFocusIn = (event) => {
+      if (
+        event.target.closest &&
+        event.target.closest(".cm-editor, .markdown-source-view, [contenteditable='true']")
+      ) {
+        if (
+          this.suppressedSuggestion &&
+          this.suppressedSuggestion.reason === "keyboard"
+        ) {
+          this.suppressedSuggestion = null;
+        }
+        setTimeout(() => this.updateSuggestions(), 0);
+      }
+    };
+    document.addEventListener("focusin", this.handleFocusIn);
+    if (this.bar) {
+      this.bar.addEventListener("pointerdown", () => {
+        this.predictionPointerActive = true;
+      });
+    }
     this.handleFocusOut = (event) => {
       if (
         this.predictionPointerActive ||
@@ -177,8 +221,22 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       if (height < this.minViewportHeight) {
         this.minViewportHeight = height;
       }
+      if (
+        this.keyboardClosed &&
+        height <= this.minViewportHeight + 20
+      ) {
+        this.keyboardClosed = false;
+        if (
+          this.suppressedSuggestion &&
+          this.suppressedSuggestion.reason === "keyboard"
+        ) {
+          this.suppressedSuggestion = null;
+        }
+        setTimeout(() => this.updateSuggestions(), 0);
+      }
       const keyboardClosing = height - this.minViewportHeight > 60;
       if (keyboardClosing) {
+        this.keyboardClosed = true;
         this.minViewportHeight = height;
         this.suppressCurrentSuggestions();
         this.hideSuggestions();
@@ -198,6 +256,10 @@ class DailyLogPredictiveInputPlugin extends Plugin {
   onunload() {
     if (this.reindexTimer) clearTimeout(this.reindexTimer);
     document.removeEventListener("selectionchange", this.handleSelectionChange);
+    document.removeEventListener("pointerup", this.handleDocumentPointerEnd);
+    document.removeEventListener("pointercancel", this.handleDocumentPointerEnd);
+    document.removeEventListener("pointerdown", this.handleEditorPointerDown, true);
+    document.removeEventListener("focusin", this.handleFocusIn);
     document.removeEventListener("focusout", this.handleFocusOut);
     if (window.visualViewport && this.handleViewportResize) {
       window.visualViewport.removeEventListener("resize", this.handleViewportResize);
@@ -361,12 +423,24 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view || !view.editor) return;
     const cursor = view.editor.getCursor();
-    this.suppressedSuggestion = {
+    const next = {
       path: view.file ? view.file.path : "",
       line: cursor.line,
       ch: cursor.ch,
       text: view.editor.getLine(cursor.line),
+      reason: "keyboard",
     };
+    const current = this.suppressedSuggestion;
+    if (
+      current &&
+      current.reason === "applied" &&
+      current.path === next.path &&
+      current.line === next.line &&
+      current.text === next.text
+    ) {
+      return;
+    }
+    this.suppressedSuggestion = next;
   }
 
   hideSuggestions() {
@@ -392,6 +466,7 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       path: view.file ? view.file.path : "",
       line,
       text: expectedLine,
+      reason: "applied",
     };
     this.hideSuggestions();
     editor.replaceRange(

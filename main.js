@@ -431,11 +431,12 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       button.setAttribute("aria-label", `${candidate.text}を入力`);
       let pointerStart = null;
       let pointerMoved = false;
-      let tapFallbackTimer = null;
+      let pointerDistance = 0;
       button.addEventListener("pointerdown", (event) => {
         event.stopPropagation();
         pointerStart = { x: event.clientX, y: event.clientY, time: Date.now() };
         pointerMoved = false;
+        pointerDistance = 0;
         this.predictionPointerActive = true;
         if (button.setPointerCapture) {
           try {
@@ -445,18 +446,17 @@ class DailyLogPredictiveInputPlugin extends Plugin {
       });
       button.addEventListener("pointermove", (event) => {
         if (!pointerStart) return;
-        if (
-          Math.abs(event.clientX - pointerStart.x) > 12 ||
-          Math.abs(event.clientY - pointerStart.y) > 12
-        ) {
-          pointerMoved = true;
-        }
+        pointerDistance = Math.max(
+          pointerDistance,
+          Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y)
+        );
+        if (pointerDistance > 20) pointerMoved = true;
       });
       button.addEventListener("pointerup", (event) => {
         event.preventDefault();
         event.stopPropagation();
         const shouldApply =
-          pointerStart && !pointerMoved && Date.now() - pointerStart.time < 1000;
+          pointerStart && !pointerMoved;
         pointerStart = null;
         this.predictionPointerActive = false;
         if (shouldApply) this.applyCandidate(candidate.text);

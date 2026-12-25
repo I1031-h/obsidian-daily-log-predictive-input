@@ -411,9 +411,16 @@ class DailyLogPredictiveInputPlugin extends Plugin {
         }
       });
       button.addEventListener("pointercancel", () => {
+        const shouldApply =
+          pointerStart && !pointerMoved && Date.now() - pointerStart.time < 1000;
         pointerStart = null;
-        pointerMoved = false;
         this.predictionPointerActive = false;
+        if (shouldApply && !tapFallbackTimer) {
+          tapFallbackTimer = setTimeout(() => {
+            tapFallbackTimer = null;
+            this.applyCandidate(candidate.text);
+          }, 250);
+        }
       });
       button.addEventListener("click", (event) => {
         event.preventDefault();
@@ -421,6 +428,8 @@ class DailyLogPredictiveInputPlugin extends Plugin {
         if (tapFallbackTimer) {
           clearTimeout(tapFallbackTimer);
           tapFallbackTimer = null;
+          this.applyCandidate(candidate.text);
+        } else if (!pointerMoved) {
           this.applyCandidate(candidate.text);
         }
       });

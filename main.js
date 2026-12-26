@@ -96,12 +96,24 @@ function rankCandidates(candidates, partial, maxCandidates) {
 
   return candidates
     .map((candidate) => {
+      // 候補より先まで入力済みの場合は候補にしない。
+      // そのまま選択されると、候補より後ろの入力が消えてしまう。
+      if (query.length > candidate.text.length && query.startsWith(candidate.text)) {
+        return null;
+      }
       let matchScore = null;
       if (candidate.text.startsWith(query)) matchScore = 100;
       else if (candidate.text.includes(query)) matchScore = 40;
       else {
-        const category = candidate.text.split(/[:：/]/)[0];
-        if (category.startsWith(query) || query.startsWith(category)) {
+        const parts = candidate.text.split(/[:：/]/);
+        const category = parts[0];
+        // 区切りが無い候補では全文がカテゴリ扱いになるため対象外にする。
+        if (
+          parts.length > 1 &&
+          (category.startsWith(query) ||
+            (query.startsWith(category) &&
+              !/[:：/]/.test(query.slice(category.length))))
+        ) {
           matchScore = 70;
         }
       }
@@ -179,6 +191,11 @@ class DailyLogEditorSuggest extends EditorSuggest {
     if (evt && (evt.isComposing || evt.keyCode === 229)) return;
     const context = this.context;
     if (!context) return;
+    // 候補より後ろまで入力済みの状態では、選択で後ろが消えるため置換しない。
+    const query = context.query.trim();
+    if (query.length > candidate.text.length && query.startsWith(candidate.text)) {
+      return;
+    }
     if (isComposing(context.editor, this.plugin)) return;
     // IME確定直後のEnterは、確定操作の続きとして扱い候補選択に使わない。
     if (

@@ -114,9 +114,12 @@ function rankCandidates(candidates, partial, maxCandidates) {
     .slice(0, maxCandidates);
 }
 
-function isComposing(editor) {
+function isComposing(editor, plugin) {
   const cm = editor && editor.cm;
-  return !!(cm && cm.composing);
+  if (cm && cm.composing) return true;
+  // iOSではCodeMirror側のcomposingが立たないことがあるため、
+  // DOMのcompositionイベントで追跡した状態も見る。
+  return !!(plugin && plugin.composing);
 }
 
 class DailyLogEditorSuggest extends EditorSuggest {
@@ -128,7 +131,7 @@ class DailyLogEditorSuggest extends EditorSuggest {
   onTrigger(cursor, editor) {
     // IME変換中は候補を出さない。変換中の文字列を候補のクエリとして扱うと、
     // 確定キーが候補選択と競合し、確定しようとした部分が消えることがある。
-    if (isComposing(editor)) return null;
+    if (isComposing(editor, this.plugin)) return null;
 
     const line = editor.getLine(cursor.line);
     const beforeCursor = line.slice(0, cursor.ch);
@@ -140,6 +143,14 @@ class DailyLogEditorSuggest extends EditorSuggest {
     if (this.plugin.candidates.some((candidate) => candidate.text === query.trim())) {
       return null;
     }
+    // 一致する候補が無い時はトリガー自体を立てない。
+    // 空の候補コンテキストが残ると、確定キーの処理に干渉する余地が残る。
+    const matched = rankCandidates(
+      this.plugin.candidates,
+      query,
+      this.plugin.settings.maxCandidates
+    ).filter((candidate) => candidate.text !== query.trim());
+    if (!matched.length) return null;
 
     return {
       start: { line: cursor.line, ch: match[1].length },
@@ -168,7 +179,15 @@ class DailyLogEditorSuggest extends EditorSuggest {
     if (evt && (evt.isComposing || evt.keyCode === 229)) return;
     const context = this.context;
     if (!context) return;
-    if (isComposing(context.editor)) return;
+    if (isComposing(context.editor, this.plugin)) return;
+    // IME確定直後のEnterは、確定操作の続きとして扱い候補選択に使わない。
+    if (
+      evt &&
+      evt.key === "Enter" &&
+      Date.now() - (this.plugin.lastCompositionEnd || 0) < 500
+    ) {
+      return;
+    }
     const editor = context.editor;
     editor.replaceRange(candidate.text, context.start, context.end);
     editor.setCursor({
@@ -183,6 +202,25 @@ class DailyLogPredictiveInputPlugin extends Plugin {
     this.settings = { ...DEFAULT_SETTINGS, ...(await this.loadData()) };
     this.candidates = [];
     this.reindexTimer = null;
+    this.composing = false;
+    this.lastCompositionEnd = 0;
+
+    // IME変換状態をDOMイベントでも追跡する（iOS向けの二重化）。
+    this.registerDomEvent(document, "compositionstart", () => {
+      this.composing = true;
+    });
+    this.registerDomEvent(document, "compositionupdate", () => {
+      this.composing = true;
+    });
+    this.registerDomEvent(document, "compositionend", () => {
+      this.composing = false;
+      this.lastCompositionEnd = Date.now();
+    });
+    this.registerDomEvent(document, "beforeinput", (evt) => {
+      if (evt.inputType === "insertCompositionText") {
+        this.composing = true;
+      }
+    });
 
     document
       .querySelectorAll(".daily-log-prediction-bar")

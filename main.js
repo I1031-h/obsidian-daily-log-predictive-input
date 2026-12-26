@@ -114,6 +114,11 @@ function rankCandidates(candidates, partial, maxCandidates) {
     .slice(0, maxCandidates);
 }
 
+function isComposing(editor) {
+  const cm = editor && editor.cm;
+  return !!(cm && cm.composing);
+}
+
 class DailyLogEditorSuggest extends EditorSuggest {
   constructor(app, plugin) {
     super(app);
@@ -121,6 +126,10 @@ class DailyLogEditorSuggest extends EditorSuggest {
   }
 
   onTrigger(cursor, editor) {
+    // IME変換中は候補を出さない。変換中の文字列を候補のクエリとして扱うと、
+    // 確定キーが候補選択と競合し、確定しようとした部分が消えることがある。
+    if (isComposing(editor)) return null;
+
     const line = editor.getLine(cursor.line);
     const beforeCursor = line.slice(0, cursor.ch);
     const match = beforeCursor.match(/^(\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s+)(.*)$/);
@@ -154,9 +163,12 @@ class DailyLogEditorSuggest extends EditorSuggest {
     if (container) container.addClass("daily-log-prediction-container");
   }
 
-  selectSuggestion(candidate) {
+  selectSuggestion(candidate, evt) {
+    // IME確定のキーイベント（isComposing / keyCode 229）では候補を選択しない。
+    if (evt && (evt.isComposing || evt.keyCode === 229)) return;
     const context = this.context;
     if (!context) return;
+    if (isComposing(context.editor)) return;
     const editor = context.editor;
     editor.replaceRange(candidate.text, context.start, context.end);
     editor.setCursor({
@@ -300,6 +312,7 @@ DailyLogPredictiveInputPlugin._test = {
   extractLogText,
   buildCandidates,
   rankCandidates,
+  isComposing,
 };
 
 module.exports = DailyLogPredictiveInputPlugin;
